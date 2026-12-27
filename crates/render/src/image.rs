@@ -760,7 +760,9 @@ impl Interp<'_> {
 
     /// `BI ... ID datos EI`.
     pub(crate) fn inline_image(&mut self, lx: &mut Lexer, res: &Dict, last: bool) -> Result<bool> {
+        // Con la clave entera y la abreviada manda la abreviada (§8.9.7), y de las repetidas, la última.
         let mut pairs: Vec<(Bytes, Obj)> = Vec::new();
+        let mut short = Vec::new();
         let mut key: Option<Bytes> = None;
         loop {
             let value = match lx.token() {
@@ -772,11 +774,15 @@ impl Interp<'_> {
                 first => lx.object_from(first, false).unwrap_or_default(),
             };
             match (key.take(), value) {
-                (None, Obj::Name(k)) => key = Some(full_key(&k).into()),
+                (None, Obj::Name(k)) => key = Some(k),
                 (None, _) => {}
-                (Some(k), v) => pairs.push((k, v)),
+                (Some(k), v) => match full_key(&k) {
+                    full if *full == *k => pairs.push((k, v)),
+                    full => short.push((full.into(), v)),
+                },
             }
         }
+        pairs.append(&mut short);
         let dict = Dict::from_pairs(pairs);
         // Tras `ID` va un solo blanco (o CR LF).
         let d = lx.data;

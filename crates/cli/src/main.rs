@@ -4,6 +4,9 @@
 //! Abre el PDF una vez y dibuja cada página pedida con el lado mayor a `LADO_PX`, en `PREFIJO_pN.ppm`. Por
 //! la salida estándar va una línea JSON por paso, en cuanto termina; `s` es el tiempo de reloj del paso y
 //! escribir el PPM queda fuera. Un fallo es una línea con `error` y salida distinta de 0, nunca una señal.
+//!
+//! La contraseña de un PDF que la pida va en la variable de entorno `TIZONA_CLAVE`: en los argumentos la vería cualquiera
+//! que liste los procesos.
 #[cfg(target_os = "macos")]
 mod large;
 mod net;
@@ -73,7 +76,8 @@ fn run(args: &[OsString]) -> i32 {
     net::watch(error);
     net::begin("abrir", 0);
     let t = Instant::now();
-    let opened = guarded(|| Doc::open(&args[1]));
+    let password = std::env::var("TIZONA_CLAVE").unwrap_or_default();
+    let opened = guarded(|| Doc::open_with(&args[1], &password));
     net::end();
     let doc = match opened {
         Ok(doc) => doc,

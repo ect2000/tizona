@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Las fuentes Type 3 dibujan con operadores de contenido. Comparten con `Do`
 //! la pila de ejecución y su límite, incluso si el ciclo pasa por un formulario.
 use super::{Dict, Doc, Font, Interp, Matrix, Obj, Result, array, matrix, number};
@@ -71,10 +72,8 @@ impl Interp<'_> {
     pub(in crate::interp) fn char_op(&mut self, op: &[u8], ops: &[Obj]) -> bool {
         if matches!(op, b"d0" | b"d1") {
             self.type3.width = ops.first().and_then(number);
-            if op == b"d1" {
-                self.type3.stencil = true;
-                self.gs.stroke = self.gs.fill.clone();
-            }
+            // Con `d1` no elige colores, pero hereda los dos: el de relleno y el de trazo.
+            self.type3.stencil |= op == b"d1";
             return true;
         }
         self.type3.stencil

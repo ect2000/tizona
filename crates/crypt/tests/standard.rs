@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 use gr_crypt::*;
 fn bytes(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap()).collect()
@@ -45,6 +46,39 @@ fn standard_pdf() {
             assert_eq!(d.decrypt_stream(5, 0, None, &body).unwrap(), body);
             assert!(d.decrypt_stream(5, 0, Some(b"StdCF"), &body).is_err());
         }
+    }
+}
+
+/// Cifrados con MuPDF: contraseña de usuario «secreta» y de propietario «dueña».
+#[test]
+fn passwords() {
+    for line in include_str!("passwords.txt").lines() {
+        let f: Vec<_> = line.split_ascii_whitespace().collect();
+        let v = f[0].parse().unwrap();
+        let name = b"StdCF".to_vec();
+        let p = EncryptParams {
+            v,
+            r: f[1].parse().unwrap(),
+            length: f[2].parse().unwrap(),
+            p: f[3].parse().unwrap(),
+            o: bytes(f[5]),
+            u: bytes(f[6]),
+            oe: bytes(f[7]),
+            ue: bytes(f[8]),
+            stm_f: name.clone(),
+            str_f: name.clone(),
+            cf: vec![(name, if v == 5 { Method::AesV3 } else { Method::AesV2 })],
+            ..Default::default()
+        };
+        let open = |passwords: &[&str]| Decryptor::with(&p, &bytes(f[4]), passwords);
+        for good in [&["secreta"][..], &["dueña"], &["otra", "secreta"]] {
+            let plain = open(good).unwrap().decrypt_stream(f[9].parse().unwrap(), 0, None, &bytes(f[10])).unwrap();
+            assert_eq!(plain, bytes(f[11]), "{line}");
+        }
+        let long = "secreta".repeat(40);
+        assert_eq!(open(&["Secreta", &long, ""]).err(), Some(gr_base::Error::Password("no es esa")));
+        assert_eq!(open(&[""]).err(), Some(gr_base::Error::Password("hace falta")));
+        assert_eq!(Decryptor::new(&p, &bytes(f[4])).err(), Some(gr_base::Error::Password("hace falta")));
     }
 }
 

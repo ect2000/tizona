@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! PDFs montados a mano, byte a byte, para cada forma de xref y cada manera de mentir.
 use gr_base::Error;
 use gr_doc::{Doc, Obj, Ref};
@@ -523,5 +524,5 @@ fn encrypted_rc4() {
     // Con otra contraseña (aquí, otro /ID) no se abre, y se dice por qué.
     let at = out.windows(8).position(|w| w == b"/ID [<30").unwrap();
     out[at + 7] = b'1';
-    assert_eq!(Doc::from_bytes(out).err(), Some(Error::Unsupported("contraseña no vacía")));
+    assert_eq!(Doc::from_bytes(out).err(), Some(Error::Password("hace falta")));
 }

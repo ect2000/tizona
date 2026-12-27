@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Cifrado estándar de PDF V1-V5
 mod cipher;
 mod hash;
@@ -54,7 +55,10 @@ const PAD: [u8; 32] = [
     0x68, 0x3e, 0x80, 0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
 ];
 const INVALID: Error = Error::Syntax("diccionario de cifrado");
-const PASSWORD: Error = Error::Unsupported("contraseña no vacía");
+const PASSWORD: Error = Error::Password("hace falta");
+const WRONG: Error = Error::Password("no es esa");
+/// Bytes que cuentan de una contraseña (§7.6.4.3.3).
+const LONGEST: usize = 127;
 
 fn join(parts: &[&[u8]]) -> Result<Vec<u8>> {
     let n = parts.iter().try_fold(0usize, |x, s| x.checked_add(s.len())).ok_or(Error::Limit("cifrado"))?;
@@ -66,7 +70,16 @@ fn join(parts: &[&[u8]]) -> Result<Vec<u8>> {
     }
     Ok(result)
 }
-fn legacy(p: &EncryptParams, id: &[u8]) -> Result<Vec<u8>> {
+/// Los 32 bytes de una contraseña hasta la revisión 4: cortada o seguida de `PAD`.
+fn padded(password: &[u8]) -> [u8; 32] {
+    let n = password.len().min(32);
+    let mut out = [0; 32];
+    out[..n].copy_from_slice(&password[..n]);
+    out[n..].copy_from_slice(&PAD[..32 - n]);
+    out
+}
+/// Algoritmos 6 y 7: `password` como de usuario y, si no, como de propietario, que es la que descifra en /O la otra.
+fn legacy(p: &EncryptParams, id: &[u8], password: &[u8]) -> Result<Vec<u8>> {
     let n = match (p.v, p.length) {
         (1, _) | (_, 0) => 5,
         (_, bits @ 40..=128) if bits % 8 == 0 => bits / 8,
@@ -75,8 +88,26 @@ fn legacy(p: &EncryptParams, id: &[u8]) -> Result<Vec<u8>> {
     if p.o.len() != 32 || p.u.len() < if p.r == 2 { 32 } else { 16 } {
         return Err(INVALID);
     }
+    let user = padded(password);
+    if let key @ Ok(_) = opened(p, id, n, &user) {
+        return key;
+    }
+    let mut k = md5(&user);
+    if p.r >= 3 {
+        for _ in 0..50 {
+            k = md5(&k)
+        }
+    }
+    let mut user = p.o.clone();
+    for i in (0..if p.r == 2 { 1 } else { 20 }).rev() {
+        rc4(&k.map(|x| x ^ i)[..n], &mut user)?;
+    }
+    opened(p, id, n, &user)
+}
+/// La clave de `n` bytes que da la contraseña de usuario, si es esa.
+fn opened(p: &EncryptParams, id: &[u8], n: usize, user: &[u8]) -> Result<Vec<u8>> {
     let metadata: &[u8] = if p.r == 4 && !p.encrypt_metadata { &[255; 4] } else { &[] };
-    let mut k = md5(&join(&[&PAD, &p.o, &p.p.to_le_bytes(), id, metadata])?);
+    let mut k = md5(&join(&[user, &p.o, &p.p.to_le_bytes(), id, metadata])?);
     if p.r >= 3 {
         for _ in 0..50 {
             k = md5(&k[..n])
@@ -92,21 +123,23 @@ fn legacy(p: &EncryptParams, id: &[u8]) -> Result<Vec<u8>> {
     Ok(k[..n].to_vec())
 }
 
-/// Algoritmo 2.B con contraseña vacía; `user` son los 48 bytes de /U si es la de propietario. El byte final
+/// Algoritmo 2.B; `user` son los 48 bytes de /U si es la de propietario. El byte final
 /// limita el bucle a 287 rondas.
-fn salted(r: u8, salt: &[u8], user: &[u8]) -> Result<[u8; 32]> {
-    let initial = sha256(&join(&[salt, user])?);
+fn salted(r: u8, password: &[u8], salt: &[u8], user: &[u8]) -> Result<[u8; 32]> {
+    let initial = sha256(&join(&[password, salt, user])?);
     if r == 5 {
         return Ok(initial);
     }
     let mut k = initial.to_vec();
-    let mut e = [0; 64 * (64 + 48)];
+    let mut e = [0; 64 * (LONGEST + 64 + 48)];
     for round in 1..=287 {
-        let n = k.len() + user.len();
+        let n = password.len() + k.len() + user.len();
         let data = &mut e[..n * 64];
         for chunk in data.chunks_exact_mut(n) {
-            chunk[..k.len()].copy_from_slice(&k);
-            chunk[k.len()..].copy_from_slice(user);
+            let (first, rest) = chunk.split_at_mut(password.len());
+            first.copy_from_slice(password);
+            rest[..k.len()].copy_from_slice(&k);
+            rest[k.len()..].copy_from_slice(user);
         }
         Aes::new(&k[..16])?.cbc(k[16..32].try_into().unwrap(), data, false)?;
         let selector = data[..16].iter().map(|&v| v as usize).sum::<usize>() % 3;
@@ -122,16 +155,17 @@ fn salted(r: u8, salt: &[u8], user: &[u8]) -> Result<[u8; 32]> {
     }
     Err(INVALID)
 }
-/// Prueba la contraseña vacía como de usuario y como de propietario. /Perms no se comprueba: el resumen ya
+/// Prueba la contraseña como de usuario y como de propietario. /Perms no se comprueba: el resumen ya
 /// autentica, y hay productores que lo escriben mal.
-fn modern(p: &EncryptParams) -> Result<Vec<u8>> {
+fn modern(p: &EncryptParams, password: &[u8]) -> Result<Vec<u8>> {
+    let password = &password[..password.len().min(LONGEST)];
     if p.u.len() < 48 || p.ue.len() != 32 {
         return Err(INVALID);
     }
     for (hash, wrapped, user) in [(&p.u, &p.ue, &[][..]), (&p.o, &p.oe, &p.u[..48])] {
-        if hash.len() >= 48 && wrapped.len() == 32 && salted(p.r, &hash[32..40], user)? == hash[..32] {
+        if hash.len() >= 48 && wrapped.len() == 32 && salted(p.r, password, &hash[32..40], user)? == hash[..32] {
             let mut key = wrapped.clone();
-            Aes::new(&salted(p.r, &hash[40..48], user)?)?.cbc([0; 16], &mut key, true)?;
+            Aes::new(&salted(p.r, password, &hash[40..48], user)?)?.cbc([0; 16], &mut key, true)?;
             return Ok(key);
         }
     }
@@ -153,17 +187,37 @@ fn method(cf: &[(Vec<u8>, Method)], name: &[u8]) -> Result<Method> {
     cf.iter().find(|(k, _)| k == name).map(|(_, m)| *m).ok_or(Error::Unsupported("filtro criptográfico"))
 }
 impl Decryptor {
+    /// Con la contraseña vacía, que abre los PDFs que solo limitan qué se puede hacer con ellos.
     pub fn new(p: &EncryptParams, id0: &[u8]) -> Result<Self> {
+        Self::with(p, id0, &[""])
+    }
+    /// Con la primera de `passwords` que valga, de usuario o de propietario.
+    pub fn with(p: &EncryptParams, id0: &[u8], passwords: &[&str]) -> Result<Self> {
         let (stm, string) =
             if p.v < 4 { (Method::Rc4, Method::Rc4) } else { (method(&p.cf, &p.stm_f)?, method(&p.cf, &p.str_f)?) };
-        let key = match (p.v, p.r) {
-            (1..=3, 2..=3) | (4, 4) => legacy(p, id0),
-            (5, 5..=6) => modern(p),
-            _ => return Err(INVALID),
-        };
+        let mut key = Err(PASSWORD);
+        for password in passwords {
+            // Hasta la revisión 4 iba en la codificación de cada uno: la de los textos del PDF, casi igual a Latin-1, o la
+            // del sistema de quien lo hizo.
+            let latin: Option<Vec<u8>> = password.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect();
+            key = match (p.v, p.r) {
+                (1..=3, 2..=3) | (4, 4) => match latin.map(|l| legacy(p, id0, &l)) {
+                    Some(key @ Ok(_)) => key,
+                    _ => legacy(p, id0, password.as_bytes()),
+                },
+                (5, 5..=6) => modern(p, password.as_bytes()),
+                _ => return Err(INVALID),
+            };
+            if key != Err(PASSWORD) {
+                break;
+            }
+        }
+        if key == Err(PASSWORD) && passwords.iter().any(|p| !p.is_empty()) {
+            key = Err(WRONG);
+        }
         let key = match key {
             // Solo van cifrados los adjuntos (/EFF): las páginas se leen sin la clave.
-            Err(e) if e == PASSWORD && (stm, string) == (Method::Identity, Method::Identity) => Vec::new(),
+            Err(PASSWORD | WRONG) if (stm, string) == (Method::Identity, Method::Identity) => Vec::new(),
             key => key?,
         };
         let mut cf = Vec::new();

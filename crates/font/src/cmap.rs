@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! CMaps PDF: la longitud es parte de la clave. No se expanden los rangos a códigos.
 use crate::sfnt::{long, word};
 use gr_base::{Error, Result};
@@ -137,6 +138,27 @@ impl CMap {
 
     pub(crate) fn cid_unicode(&self, cid: u16) -> Option<u32> {
         self.reverse.as_ref()?.get(2, cid.into())
+    }
+
+    /// Los CID que ya son la forma vertical de un signo, en orden: los que cambia el CMap vertical de la colección. Para
+    /// `cid_unicode` son el mismo carácter que la horizontal.
+    pub(crate) fn upright(ordering: &str) -> Vec<u16> {
+        let name = match ordering {
+            "Japan1" => "UniJIS-UTF16-V",
+            "GB1" => "UniGB-UTF16-V",
+            "CNS1" => "UniCNS-UTF16-V",
+            "Korea1" => "UniKS-UTF16-V",
+            _ => return vec![],
+        };
+        let pages = include_bytes!("../data/pages.bin");
+        let rows = Packed::named(name).map(|p| p.ranges).unwrap_or_default();
+        let rows = rows.iter().flat_map(|r| r.as_chunks::<8>().0).filter_map(|r| long(r, 4));
+        let mut cids: Vec<_> =
+            rows.flat_map(|at| (0..32).filter_map(move |k| word(pages, at as usize + 2 * k))).collect();
+        cids.sort_unstable();
+        cids.dedup();
+        cids.retain(|&c| c != 0);
+        cids
     }
 
     pub(crate) fn single_space(&self) -> bool {

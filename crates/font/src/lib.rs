@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Fuentes PDF. El intérprete resuelve referencias y filtros antes de construir `FontSpec`.
 //! Las distancias son milésimas de em, sin tamaño, matriz de texto ni espaciado.
 mod cmap;
@@ -80,8 +81,8 @@ pub struct Glyph {
 enum Source {
     Type3,
     TrueType(Arc<[u8]>, Layout),
-    /// Conservar el búfer leído del sistema, sin copiar toda la colección.
-    System(Arc<Vec<u8>>, Layout),
+    /// Conservar el búfer leído del sistema, sin copiar toda la colección. El programa, si no es TrueType.
+    System(Arc<Vec<u8>>, Layout, Option<Box<Program>>),
     Bundled(&'static [u8], Layout),
     PostScript(Box<Program>),
 }
@@ -93,9 +94,14 @@ impl Source {
         }
         let Some(data) = &spec.program else {
             if let Some((data, i)) = choice.system()
-                && let Some(layout) = Face::nth(&data, i).map(|f| f.layout)
+                && let Some(face) = Face::nth(&data, i)
             {
-                return Ok(Self::System(data, layout));
+                let (layout, cff) = (face.layout, face.table(b"CFF "));
+                let program = (!cff.is_empty()).then(|| Program::cff(Arc::from(cff)));
+                // Con un programa que no se entiende, la de casa.
+                if !matches!(program, Some(None)) {
+                    return Ok(Self::System(data, layout, program.flatten().map(Box::new)));
+                }
             }
             let data = choice.bundled();
             return Ok(Self::Bundled(data, Face::parse(data).ok_or(Error::Syntax("programa de fuente"))?.layout));
@@ -129,7 +135,7 @@ impl Source {
     fn face(&self) -> Option<Face<'_>> {
         Some(match self {
             Self::TrueType(data, layout) => Face::at(data, *layout),
-            Self::System(data, layout) => Face::at(data, *layout),
+            Self::System(data, layout, _) => Face::at(data, *layout),
             Self::Bundled(data, layout) => Face::at(data, *layout),
             _ => return None,
         })
@@ -168,6 +174,22 @@ struct Composite {
     dw: f64,
     vertical: Vec<Option<[f64; 3]>>,
     dw2: [f64; 2],
+    /// En una sustituta: los CID que piden la forma vertical, y la de cada glifo.
+    upright: Vec<u16>,
+    turned: HashMap<u16, u16>,
+    /// De dónde salen las letras latinas, si no de la sustituta.
+    latin: Option<(&'static [u8], Layout)>,
+}
+
+impl Composite {
+    /// La fuente y el glifo de `cid`, si es una letra latina que no debe salir de la sustituta.
+    fn latin(&self, cid: u16) -> Option<(Face<'static>, u16)> {
+        let (data, layout) = self.latin?;
+        let u = self.map.cid_unicode(cid).filter(|&u| u < 0x250)?;
+        let face = Face::at(data, layout);
+        let gid = face.cmaps().unicode(u)?;
+        Some((face, gid))
+    }
 }
 
 pub struct Font {
@@ -204,6 +226,43 @@ fn expand<T: Copy, U: Copy>(
         }
     }
     Ok(out)
+}
+
+/// La codificación de una fuente simple, sin contar /Differences.
+fn base_encoding<'a>(spec: &'a FontSpec, choice: &Choice) -> &'a str {
+    let substitute = spec.program.is_none() && spec.subtype != "Type3";
+    match (spec.encoding.as_str(), choice.style) {
+        // Sin letras latinas, una codificación latina no dice nada, y hay quien se la pone a las casillas: su ✓ salía 3.
+        ("" | "StandardEncoding" | "WinAnsiEncoding" | "MacRomanEncoding" | "PDFDocEncoding", 12) if substitute => {
+            "SymbolEncoding"
+        }
+        ("" | "StandardEncoding" | "WinAnsiEncoding" | "MacRomanEncoding" | "PDFDocEncoding", 13) if substitute => {
+            "ZapfDingbatsEncoding"
+        }
+        ("", 12) => "SymbolEncoding",
+        ("", 13) => "ZapfDingbatsEncoding",
+        ("", _) if substitute && !choice.standard => "WinAnsiEncoding",
+        (s, _) => s,
+    }
+}
+
+/// Con qué código escribe cada carácter la fuente simple de `spec`: para poner un texto que no venía ya codificado.
+pub fn alphabet(spec: &FontSpec) -> HashMap<char, u8> {
+    let enc = base_encoding(spec, &Choice::new(spec));
+    let mut names: [&str; 256] = std::array::from_fn(|c| names::encoded(enc, c as u8));
+    spec.differences.iter().for_each(|(c, s)| names[usize::from(*c)] = s);
+    let mut codes = HashMap::new();
+    for (c, name) in (0..=255).zip(names) {
+        if let Some(u) = names::unicode(name).and_then(char::from_u32) {
+            codes.entry(u).or_insert(c);
+        }
+    }
+    codes
+}
+
+/// Un carácter de PDFDocEncoding, la de las cadenas de texto que no son contenido de página.
+pub fn pdf_doc(code: u8) -> Option<char> {
+    names::unicode(names::encoded("PDFDocEncoding", code)).and_then(char::from_u32)
 }
 
 impl Font {
@@ -254,6 +313,9 @@ impl Font {
             }
             map.collection(&spec.ordering);
             let dw = spec.dw.unwrap_or(1000.);
+            let system = matches!(font.source, Source::System(..));
+            // Las de Linux y Windows traen las latinas de ancho fijo. La de macOS es una Arial.
+            let own = (system && !cfg!(target_os = "macos")).then(|| choice.bundled());
             font.composite = Some(Composite {
                 map,
                 unicode,
@@ -262,12 +324,15 @@ impl Font {
                 dw,
                 vertical: expand(&spec.w2, None, Some, work)?,
                 dw2: spec.dw2.unwrap_or([880., -1000.]),
+                upright: if system { CMap::upright(&spec.ordering) } else { vec![] },
+                latin: own.and_then(|data| Some((data, Face::parse(data)?.layout))),
+                turned: font.source.face().filter(|_| system).map(|f| f.vertical()).unwrap_or_default(),
             });
         } else {
             font.simple(spec, &choice, &unicode, work)?;
         }
         font.tables = font.names.iter().map(|s| size_of::<String>() + s.len()).sum();
-        if let Source::PostScript(p) = &font.source {
+        if let Source::PostScript(p) | Source::System(_, _, Some(p)) = &font.source {
             font.tables += p.tables();
         }
         if let Some(c) = &font.composite {
@@ -281,12 +346,7 @@ impl Font {
     }
 
     fn simple(&mut self, spec: &FontSpec, choice: &Choice, unicode: &CMap, work: &mut u64) -> Result<()> {
-        let enc = match (spec.encoding.as_str(), choice.style) {
-            ("", 12) => "SymbolEncoding",
-            ("", 13) => "ZapfDingbatsEncoding",
-            ("", _) if self.substitute && !choice.standard => "WinAnsiEncoding",
-            (s, _) => s,
-        };
+        let enc = base_encoding(spec, choice);
         let mut diff = [None; 256];
         for (code, s) in &spec.differences {
             if s.len() > 4096 {
@@ -443,7 +503,15 @@ impl Font {
                 let (code, len, cid) = c.map.next(bytes);
                 let gid = if self.substitute {
                     let u = c.unicode.get(len, code).or_else(|| c.map.cid_unicode(cid)).unwrap_or(code);
-                    cmaps.as_ref()?.unicode(u).unwrap_or(0)
+                    let maps = cmaps.as_ref()?;
+                    let gid = if let Some((_, gid)) = c.latin(cid) {
+                        Some(gid)
+                    } else if c.upright.binary_search(&cid).is_ok() {
+                        substitute::upright(maps, &c.turned, u)
+                    } else {
+                        maps.unicode(u)
+                    };
+                    gid.unwrap_or(0)
                 } else if let Some(map) = &c.gids {
                     sfnt::word(map, 2 * usize::from(cid)).unwrap_or(0)
                 } else if let Source::PostScript(p) = &self.source {
@@ -508,10 +576,16 @@ impl Font {
         }
         let cid = (key >> 16) as usize;
         let alternate = self.alternate.get(&(cid as u8));
-        let face = if let Some(data) = alternate { Face::parse(data)? } else { self.source.face()? };
+        let latin = self.composite.as_ref().and_then(|c| c.latin(cid as u16));
+        let own = alternate.is_none() && latin.is_none();
+        let face = match (alternate, latin) {
+            (Some(data), _) => Face::parse(data)?,
+            (_, Some((face, _))) => face,
+            _ => self.source.face()?,
+        };
         let mut path = None;
         // Lo que se monta con programa son los compuestos: los demás ni lo miran.
-        if alternate.is_none() && face.is_composite(gid) {
+        if own && face.is_composite(gid) {
             let mut hints = self.hints.lock().unwrap_or_else(PoisonError::into_inner);
             let (engine, work) = hints.get_or_insert_with(|| hint::Engine::detect(&face));
             *font = *work;
@@ -524,7 +598,10 @@ impl Font {
         let mut path = match path {
             Some(path) => path,
             None => {
-                let (path, work) = face.outline(gid);
+                let (path, work) = match &self.source {
+                    Source::System(_, _, Some(p)) if own => p.outline(gid),
+                    _ => face.outline(gid),
+                };
                 *glyph += work;
                 path?
             }

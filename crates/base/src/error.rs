@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 use std::fmt;
 
 /// Error limpio. Un PDF hostil acaba siempre aquí, nunca en una señal ni en un `abort`.
@@ -9,6 +10,8 @@ pub enum Error {
     Unsupported(&'static str),
     /// Se ha pasado un límite de memoria, profundidad o trabajo.
     Limit(&'static str),
+    /// El PDF pide una contraseña para abrirse y falta, o no es la suya.
+    Password(&'static str),
     Io(String),
 }
 
@@ -20,6 +23,7 @@ impl fmt::Display for Error {
             Error::Syntax(m) => write!(f, "sintaxis: {m}"),
             Error::Unsupported(m) => write!(f, "sin soporte: {m}"),
             Error::Limit(m) => write!(f, "límite: {m}"),
+            Error::Password(m) => write!(f, "contraseña: {m}"),
             Error::Io(m) => write!(f, "lectura: {m}"),
         }
     }

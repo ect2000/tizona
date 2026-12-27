@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Objetos, xref, object streams y árbol de páginas.
 //!
 //! `Doc::open` solo lee el final del fichero; cada objeto se interpreta la primera vez que se pide. Una
@@ -130,6 +131,7 @@ pub struct Doc {
     inner: OnceLock<HashMap<u32, Entry>>,
     trailer: Arc<Dict>,
     crypt: Option<gr_crypt::Decryptor>,
+    password: String,
     pages: Ref,
     count: usize,
     /// Objetos ya leídos y cuánto pesan entre todos.
@@ -151,14 +153,19 @@ pub struct Doc {
 
 impl Doc {
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Doc> {
-        Self::new(Data::open(path.as_ref())?)
+        Self::open_with(path, "")
+    }
+
+    /// Con la contraseña, de usuario o de propietario, de un PDF que la pide para abrirse.
+    pub fn open_with(path: impl AsRef<std::path::Path>, password: &str) -> Result<Doc> {
+        Self::new(Data::open(path.as_ref())?, password.into())
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Doc> {
-        Self::new(Data::Owned(bytes))
+        Self::new(Data::Owned(bytes), String::new())
     }
 
-    fn new(data: Data) -> Result<Doc> {
+    fn new(data: Data, password: String) -> Result<Doc> {
         let mut doc = Doc {
             data,
             sections: Vec::new(),
@@ -167,6 +174,7 @@ impl Doc {
             inner: OnceLock::new(),
             trailer: Arc::default(),
             crypt: None,
+            password,
             pages: Ref { num: 0, r#gen: 0 },
             count: 0,
             cache: Mutex::default(),

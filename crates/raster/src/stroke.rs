@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Trazos y guiones.
 //!
 //! Todo se calcula en el espacio de la pluma (el de usuario) y se transforma al final. El contorno es una unión de piezas
@@ -1068,12 +1069,41 @@ impl Dash {
         }
         let last = upto(self.phase + total) - self.phase;
         let start = |i: usize| if i == 0 { 0.0 } else { ends[i - 1] };
+        // Lo que puede fallar la longitud por el redondeo de las coordenadas, que muchos escriben con la precisión de un f32.
+        let slack = (f32::EPSILON as f64 * total).min(1e-3 * self.period);
+        // El remate va antes que la esquina (§8.4.3.6): el guion que acaba en ella no la pinta. El que empieza, sí: sale del
+        // final del tramo de antes.
+        let bend = |i: usize, run: &mut Run, o: &mut Outline| {
+            let (q, p) = (&pieces[if i == 0 { pieces.len() - 1 } else { i - 1 }], &pieces[i]);
+            if !p.smooth && q.tb != p.ta {
+                run.push(&Piece { a: q.b, ta: q.tb, len: 0.0, ..*q }, &mut o.solid);
+            }
+        };
+        // Tramo por el que empieza un guion en `a`. Si al de antes solo le queda el redondeo, ya está en la esquina.
+        let enter = |a: f64, run: &mut Run, o: &mut Outline| {
+            let i = ends.partition_point(|&e| e <= a + slack).min(pieces.len() - 1);
+            if i > 0 && a - start(i) <= slack {
+                bend(i, run, o);
+            }
+            i
+        };
+        let walk = |mut i: usize, a: f64, b: f64, run: &mut Run, o: &mut Outline| {
+            let from = i;
+            while i < pieces.len() && (i == from || start(i) < b - slack) {
+                let l = ends[i] - start(i);
+                if l > 0.0 {
+                    run.push(&part(&pieces[i], (a - start(i)) / l, (b - start(i)) / l), &mut o.solid);
+                }
+                run.trim(rows, false);
+                i += 1;
+            }
+        };
         let emit = |a: f64, b: f64, run: &mut Run, o: &mut Outline| {
             if o.solid.len() > DASHES + 4 * pieces.len() || run.arcs.get() > ARCS {
                 return Err(Error::Limit("guiones"));
             }
-            let mut i = ends.partition_point(|&e| e <= a).min(pieces.len() - 1);
             if a >= b {
+                let i = ends.partition_point(|&e| e <= a).min(pieces.len() - 1);
                 let (p, l) = (&pieces[i], ends[i] - start(i));
                 let q = part(p, (a - start(i)) / l, 1.0);
                 match self.cap {
@@ -1083,14 +1113,7 @@ impl Dash {
                 }
                 return Ok(());
             }
-            while i < pieces.len() && start(i) < b {
-                let l = ends[i] - start(i);
-                if l > 0.0 {
-                    run.push(&part(&pieces[i], (a - start(i)) / l, (b - start(i)) / l), &mut o.solid);
-                }
-                run.trim(rows, false);
-                i += 1;
-            }
+            walk(enter(a, run, o), a, b, run, o);
             run.trim(rows, true);
             run.end(closed && a <= 0.0 && b >= total, self.cap, &mut o.solid);
             Ok(())
@@ -1137,6 +1160,20 @@ impl Dash {
             let k = ends[i] - start(i);
             (lo <= hi).then(|| (start(i) + lo * k, start(i) + hi * k))
         };
+        // Donde se cierra el subtrazado hay otra esquina: el guion que llega a ella pintado y el que sale son uno (§8.4.3.4).
+        let place = |n: (i64, usize)| {
+            let base = n.0 as f64 * self.period - self.phase;
+            (self.joined[n.1].0 + base, self.joined[n.1].1 + base)
+        };
+        let over =
+            |x: f64| Some(place(self.find(x + slack + self.phase))).filter(|d| d.0 <= x + slack && d.1 > x + slack);
+        let seam = match (over(0.0), over(total)) {
+            (Some(head), Some(tail)) if closed && tail.0 > head.0 && !faint[0] && !faint[pieces.len() - 1] => {
+                Some((tail.0, head.1))
+            }
+            _ => None,
+        };
+        let mut sewn = false;
         let (mut i, mut s) = (0, first.max(0.0));
         let (mut done, mut turns): (Option<(i64, usize)>, usize) = (None, 0);
         let mut range = None;
@@ -1162,9 +1199,7 @@ impl Dash {
             {
                 n = if d.1 + 1 < self.joined.len() { (d.0, d.1 + 1) } else { (d.0.saturating_add(1), 0) };
             }
-            let (a, b) = self.joined[n.1];
-            let base = n.0 as f64 * self.period - self.phase;
-            let (a0, b0) = (a + base, b + base);
+            let (a0, b0) = place(n);
             if a0 >= total {
                 break;
             }
@@ -1178,6 +1213,22 @@ impl Dash {
                 return Err(Error::Limit("guiones")); // el periodo se pierde en el redondeo de la longitud
             }
             s = b0.max(s);
+            // El del cierre se dibuja entero al llegar a cualquiera de sus dos partes.
+            if let Some((tail, head)) = seam
+                && (a0 >= tail || b0 <= head)
+            {
+                if !std::mem::replace(&mut sewn, true) {
+                    if total - tail > slack {
+                        walk(enter(tail, run, o), tail, total, run, o);
+                    } else {
+                        bend(0, run, o);
+                    }
+                    walk(0, 0.0, head, run, o);
+                    run.trim(rows, true);
+                    run.end(false, self.cap, &mut o.solid);
+                }
+                continue;
+            }
             let (a1, b1) = (a0.max(first), b0.min(last));
             if b0 > 0.0 && a1 <= b1 || a0 == b0 && a0 >= 0.0 {
                 emit(a1.max(0.0), b1.max(a1.max(0.0)), run, o)?;

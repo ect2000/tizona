@@ -1,6 +1,6 @@
 # Presentarlo a PDF Arena
 
-Antes: tener publicada la etiqueta `v0.1.1` en <https://github.com/ect2000/tizona>, que es la que descarga la arena.
+Antes: tener publicada la etiqueta `v0.1.2` en <https://github.com/ect2000/tizona>, que es la que descarga la arena.
 
 1. **Ficha**: copiar `tizona.json` a `medir/contrincantes/tizona.json`.
 
@@ -8,7 +8,7 @@ Antes: tener publicada la etiqueta `v0.1.1` en <https://github.com/ect2000/tizon
 
    ```python
    # Etiqueta de Tizona que se compila (ver compilar); su binario `tizona` ya es el adaptador.
-   TIZONA_TAG = 'v0.1.1'
+   TIZONA_TAG = 'v0.1.2'
    ```
 
    Y la receta, en `compilar()`, detrás de la de GraimitoPDF:

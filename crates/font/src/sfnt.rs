@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Tablas OpenType y contornos. Las instrucciones TrueType viven en `hint`.
 use crate::names;
 use gr_base::{Matrix, Path, Point, try_vec};
@@ -174,6 +175,62 @@ impl<'a> Face<'a> {
             }
         }
         cmaps
+    }
+
+    /// La forma vertical de cada glifo que la tiene: las sustituciones de uno por uno de `vert`, en GSUB, sean del idioma que sean.
+    pub(crate) fn vertical(&self) -> HashMap<u16, u16> {
+        let t = self.table(b"GSUB");
+        let at = |i: usize| word(t, i).map(usize::from);
+        let mut map = HashMap::new();
+        let mut single = |sub: usize| {
+            let cover = sub + at(sub + 2)?;
+            let delta = (at(sub)? == 1).then(|| word(t, sub + 4)).flatten();
+            let mut put = |gid: u16, i: usize| {
+                let to = delta.map(|d| gid.wrapping_add(d)).or_else(|| word(t, sub + 6 + 2 * i))?;
+                map.entry(gid).or_insert(to);
+                Some(())
+            };
+            for i in 0..at(cover + 2)? {
+                if at(cover)? == 1 {
+                    put(word(t, cover + 4 + 2 * i)?, i)?;
+                } else {
+                    let row = cover + 4 + 6 * i;
+                    let (a, b, first) = (word(t, row)?, word(t, row + 2)?, at(row + 4)?);
+                    (a..=b).zip(first..).try_for_each(|(gid, i)| put(gid, i))?;
+                }
+            }
+            Some(())
+        };
+        let mut read = || {
+            let (features, lookups) = (at(6)?, at(8)?);
+            let mut done = Vec::new();
+            for i in 0..at(features)? {
+                let row = features + 2 + 6 * i;
+                if t.get(row..row + 4)? != b"vert" {
+                    continue;
+                }
+                let feature = features + at(row + 4)?;
+                for k in 0..at(feature + 2)? {
+                    let k = at(feature + 4 + 2 * k)?;
+                    if done.contains(&k) {
+                        continue;
+                    }
+                    done.push(k);
+                    let lookup = lookups + at(lookups + 2 + 2 * k)?;
+                    for s in 0..at(lookup + 4)? {
+                        let sub = lookup + at(lookup + 6 + 2 * s)?;
+                        match (at(lookup)?, at(sub + 2)) {
+                            (1, _) => single(sub)?,
+                            (7, Some(1)) => single(sub + long(t, sub + 4)? as usize)?,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Some(())
+        };
+        read();
+        map
     }
 
     pub(crate) fn glyph_count(&self) -> u16 {
@@ -650,6 +707,50 @@ mod tests {
     }
 
     /// Con el directorio lleno, cada tabla de `TAGS` es la que se encuentra buscándola, y el programa no se copia.
+    /// `vert` con los dos formatos de sustitución y de cobertura, y uno detrás de una extensión. Lo de otra función no cuenta.
+    #[test]
+    fn vertical_forms() {
+        let words = |v: &[u16]| v.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>();
+        let tag = |t: &[u8; 4]| [u16::from_be_bytes([t[0], t[1]]), u16::from_be_bytes([t[2], t[3]])];
+        let ([a, b], [c, d]) = (tag(b"liga"), tag(b"vert"));
+        let gsub = words(
+            &[
+                &[1, 0, 0, 10, 40][..],
+                // Funciones: liga usa la sustitución 0 y vert, la 1 y la 2.
+                &[2, a, b, 14, c, d, 20, 0, 1, 0, 0, 2, 1, 2],
+                &[0],
+                // Sustituciones, en el byte 40: tres.
+                &[3, 8, 28, 52],
+                // 0: suma 1 al glifo 5.
+                &[1, 0, 1, 8, 1, 6, 1, 1, 1, 5],
+                // 1: suma 10 a los glifos 7 y 9.
+                &[1, 0, 1, 8, 1, 6, 10, 1, 2, 7, 9, 0],
+                // 2: por extensión, los glifos 20 a 22 y el 30 pasan a 40, 41, 42 y 50.
+                &[7, 0, 1, 8, 1, 1, 0, 8, 2, 14, 4, 40, 41, 42, 50, 2, 2, 20, 22, 0, 30, 30, 3],
+            ]
+            .concat(),
+        );
+        let head = [
+            &[0, 1, 0, 0, 0, 1][..],
+            &[0; 6],
+            b"GSUB",
+            &[0; 4],
+            &28u32.to_be_bytes(),
+            &(gsub.len() as u32).to_be_bytes(),
+        ];
+        let whole = [&head.concat()[..], &gsub].concat();
+        let map = Face::parse(&whole).unwrap().vertical();
+        let mut pairs: Vec<_> = map.into_iter().collect();
+        pairs.sort_unstable();
+        assert_eq!(pairs, [(7, 17), (9, 19), (20, 40), (21, 41), (22, 42), (30, 50)]);
+        // Cortada por cualquier sitio, acaba sin más.
+        for n in 28..whole.len() {
+            let mut cut = whole[..n].to_vec();
+            cut[24..28].copy_from_slice(&((n - 28) as u32).to_be_bytes());
+            assert!(Face::parse(&cut).unwrap().vertical().len() <= 6);
+        }
+    }
+
     #[test]
     fn hot_tables_and_borrowed_program() {
         let glyph = [&[0, 1][..], &[0; 8], &[0, 0, 0, 3, 1, 2, 3, 1, 0, 5, 0, 7], &[0]].concat();

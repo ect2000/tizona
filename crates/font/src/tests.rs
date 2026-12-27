@@ -1,6 +1,7 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 use super::*;
 use gr_base::Point;
-use std::{hint::black_box, path::PathBuf, process::Command, time::Instant};
+use std::{collections::BTreeMap, hint::black_box, path::PathBuf, process::Command, time::Instant};
 
 fn embedded(data: &[u8]) -> FontSpec {
     FontSpec {
@@ -639,6 +640,101 @@ fn unembedded_cjk_uses_its_collection() {
     let g = f.decode(&[0, 34]).next().unwrap();
     assert_ne!(g.gid as u16, 0);
     assert!(!f.outline(g.gid).unwrap().is_empty());
+}
+
+/// Quien pone una codificación latina a una fuente de símbolos quiere sus símbolos. Con /Differences, lo que digan.
+#[test]
+fn symbol_fonts_ignore_latin_encodings() {
+    let glyphs = |font: &str, encoding: &str, differences: Vec<(u8, String)>| {
+        let spec = FontSpec {
+            subtype: "Type1".into(),
+            base_font: font.into(),
+            encoding: encoding.into(),
+            differences,
+            ..Default::default()
+        };
+        let f = Font::load(&spec, &mut 0).unwrap();
+        (f.decode(b"3a").map(|g| (g.gid, g.width)).collect::<Vec<_>>(), alphabet(&spec))
+    };
+    for font in ["ZapfDingbats", "Symbol"] {
+        let own = glyphs(font, "", vec![]);
+        for encoding in ["WinAnsiEncoding", "MacRomanEncoding", "StandardEncoding"] {
+            assert_eq!(glyphs(font, encoding, vec![]), own);
+        }
+        assert_ne!(glyphs(font, "WinAnsiEncoding", vec![(b'3', "a10".into())]).0[0], own.0[0]);
+    }
+    assert_eq!(glyphs("ZapfDingbats", "WinAnsiEncoding", vec![]).1[&'✓'], b'3');
+    let latin = glyphs("Helvetica", "WinAnsiEncoding", vec![(1, "uni0416".into())]).1;
+    assert_eq!((latin[&'€'], latin[&'ñ'], latin[&'Ж'], latin.get(&'Я')), (0x80, 0xf1, 1, None));
+    assert_eq!((pdf_doc(0xa0), pdf_doc(b'a'), pdf_doc(0x7f)), (Some('€'), Some('a'), None));
+}
+
+/// Un signo con CID vertical (el 7911 de Japan1 es 「 tumbado) toma la forma vertical de la fuente; el corriente, no.
+#[test]
+fn vertical_signs_take_their_upright_form() {
+    let cids = CMap::upright("Japan1");
+    assert!([7887, 7911].iter().all(|c| cids.binary_search(c).is_ok()) && cids.binary_search(&634).is_err());
+    assert!(
+        ["GB1", "CNS1", "Korea1"].iter().all(|o| CMap::upright(o).len() > 10) && CMap::upright("Identity").is_empty()
+    );
+
+    let spec = FontSpec {
+        subtype: "Type0".into(),
+        encoding: "Identity-V".into(),
+        ordering: "Japan1".into(),
+        // La sustituta de casa no tiene japonés: los dos hacen de paréntesis.
+        to_unicode: Some(b"2 beginbfchar <1ee7><0028> <027a><0028> endbfchar"[..].into()),
+        ..Default::default()
+    };
+    let mut f = Font::load(&spec, &mut 0).unwrap();
+    f.source = Source::Bundled(substitute::FACES[0], Face::parse(substitute::FACES[0]).unwrap().layout);
+    let maps = Face::parse(substitute::FACES[0]).unwrap().cmaps();
+    let [flat, tall] = ['(', '['].map(|c| maps.unicode(c as u32).unwrap());
+    let c = f.composite.as_mut().unwrap();
+    (c.upright, c.turned) = (cids, HashMap::from([(flat, tall)]));
+    let gids: Vec<_> = f.decode(&[0x1e, 0xe7, 0x02, 0x7a]).map(|g| g.gid as u16).collect();
+    assert_eq!(gids, [tall, flat]);
+    // Las letras latinas salen de la fuente de casa, y lo demás no: el CID 34 es la A.
+    let mono = Face::parse(substitute::FACES[8]).unwrap();
+    f.composite.as_mut().unwrap().latin = Some((substitute::FACES[8], mono.layout));
+    let gids: Vec<_> = f.decode(&[0, 34, 0x1e, 0xe7]).map(|g| g.gid).collect();
+    let letter = mono.cmaps().unicode('A' as u32).unwrap();
+    assert_eq!((gids[0] as u16, gids[1] as u16), (letter, tall));
+    assert_eq!(f.outline(gids[0]).unwrap().bounds(), mono.outline(letter).0.unwrap().bounds());
+    // Sin forma vertical en la fuente ni en Unicode, la corriente.
+    assert_eq!(substitute::upright(&maps, &HashMap::new(), '(' as u32), Some(flat));
+}
+
+/// Las del sistema se buscan por nombre, estén en la carpeta que estén, y se elige la que más se parece.
+#[test]
+fn system_cjk_fonts_are_found_and_ranked() {
+    let root = std::env::temp_dir().join(format!("tizona-fuentes-{}", std::process::id()));
+    let deep = root.join("truetype/una");
+    std::fs::create_dir_all(&deep).unwrap();
+    for (i, name) in ["IPAG.TTF", "ipam.ttf", "wqy-zenhei.ttc", "msyhbd.ttc", "otra.ttf"].iter().enumerate() {
+        std::fs::write(deep.join(name), substitute::FACES[i]).unwrap();
+    }
+    // La mejor para coreano, pero no hay quien la lea.
+    std::fs::write(root.join("malgun.ttf"), b"nada").unwrap();
+    let found = substitute::installed(&[root.clone(), root.join("no existe")]);
+    let pick = |ordering: &str, base_font: &str, flags| {
+        let mut spec = FontSpec { ordering: ordering.into(), base_font: base_font.into(), ..Default::default() };
+        spec.descriptor.flags = flags;
+        let (data, _) = Choice::new(&spec).similar(&found).unwrap();
+        (0..4).find(|&i| *data == substitute::FACES[i])
+    };
+    let picked = [
+        pick("Japan1", "X", 4),
+        pick("Japan1", "X", 6),
+        pick("Japan1", "HeiseiMin-W3", 4),
+        pick("GB1", "X", 4),
+        pick("GB1", "X-Bold", 4),
+        pick("Korea1", "X", 4),
+    ];
+    let none = Choice::new(&FontSpec { ordering: "Japan1".into(), ..Default::default() }).similar(&BTreeMap::new());
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!((found.len(), picked), (5, [Some(0), Some(1), Some(1), Some(2), Some(3), Some(2)]));
+    assert!(none.is_none());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Datos de un flujo: descifrado (`gr-crypt`) y filtros genéricos (`gr-filters`).
 use crate::obj::{Bytes, Dict, Obj, Ref, Stream};
 use crate::{Doc, MAX_DEPTH};
@@ -167,7 +168,7 @@ impl Doc {
         Ok(Some(step))
     }
 
-    /// Prepara el descifrado a partir de /Encrypt. Solo el manejador Standard, con contraseña vacía.
+    /// Prepara el descifrado a partir de /Encrypt. Solo el manejador Standard.
     pub(crate) fn decryptor(&self, e: &Dict, id0: &[u8]) -> Result<Decryptor> {
         if e.name(b"Filter").is_some_and(|f| f != b"Standard") {
             return Err(Error::Unsupported("manejador de cifrado"));
@@ -213,7 +214,9 @@ impl Doc {
                 p.cf.push((name.to_vec(), method));
             }
         }
-        Decryptor::new(&p, id0)
+        // Quien da una contraseña a un PDF que se abre sin ella no se ha equivocado.
+        let given = Some(self.password.as_str()).filter(|p| !p.is_empty());
+        Decryptor::with(&p, id0, &given.into_iter().chain([""]).collect::<Vec<_>>())
     }
 
     /// Copia de `o`, objeto indirecto `id`, con las cadenas descifradas. Las de un object stream no pasan

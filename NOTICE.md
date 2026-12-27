@@ -21,6 +21,14 @@ Cada fichero cambiado lo dice en su primera línea. Lo que se ha hecho:
 - `crates/render/src/marks.rs`: clasificación del texto con SSE2 en x86-64 y cifras leídas de ocho en ocho donde no hay NEON.
 - `crates/comp/src/track.rs`, `crates/render/src/tape.rs` (0.1.1): una raya más fina que el píxel repasada varias veces se oscurece en cada
   pasada, como en los demás visores; antes se repasaba por muestras y quedaba como pintada una sola vez, casi invisible.
+- `crates/render/src/invent.rs`, nuevo (este punto y los cuatro siguientes, 0.1.2): el dibujo de los campos de formulario y de las
+  anotaciones que llegan sin /AP.
+- `crates/render/src/annot.rs`: con NoRotate, el giro va después de llevar la apariencia a su sitio.
+- `crates/crypt`, `crates/doc`, `crates/cli`: contraseñas de usuario y de propietario (`TIZONA_CLAVE`).
+- `crates/font`: chino, japonés y coreano con las fuentes del sistema en Linux y Windows, formas verticales (GSUB `vert`), y Symbol y
+  ZapfDingbats con su propia codificación aunque el PDF les ponga una latina.
+- `crates/raster/src/stroke.rs`, `crates/render/src/image.rs`, `crates/render/src/text/type3.rs`: guiones, claves abreviadas de las
+  imágenes en línea y color de los glifos `d1`, según los casos de pdf-differences de la PDF Association.
 - Nombre del programa (`tizona`) y de sus variables de entorno (`TIZONA_*`).
 
 De goPDF, Fiuu-Boom, PelicanoPDF, H1st0ry PDF y centollo-pdf se leyó el código para comparar; no se ha copiado código suyo.

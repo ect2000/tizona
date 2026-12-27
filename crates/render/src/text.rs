@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Texto PDF (§9). `Tf` guarda el objeto, no su nombre: se puede heredar en un formulario
 //! con otros recursos. La fuente sólo se abre al mostrar la primera cadena.
 use super::{Blend, Interp, Order, SEGMENT, Shape, StrokeStyle, matrix, nums};
@@ -308,6 +309,28 @@ impl Interp<'_> {
             self.text_group(first)?;
         }
         Ok(())
+    }
+
+    /// Una fuente para escribir algo que no viene en el contenido, y el código de cada carácter si es simple.
+    pub(super) fn written_with(&mut self, dict: &Arc<Dict>) -> Result<(Arc<Font>, HashMap<char, u8>)> {
+        let (_, font) = self.text.stamps.fonts.open(self.doc, dict, self.budget)?;
+        let at = |d: &Dict, key: &[u8]| self.doc.at(d, key).unwrap_or_default();
+        let mut spec = FontSpec {
+            subtype: name(&at(dict, b"Subtype")),
+            base_font: name(&at(dict, b"BaseFont")),
+            ..FontSpec::default()
+        };
+        if !matches!(spec.subtype.as_str(), "Type1" | "MMType1" | "TrueType") {
+            return Ok((font, HashMap::new()));
+        }
+        // Del programa solo importa si lo hay.
+        let descriptor = at(dict, b"FontDescriptor");
+        let embedded = |d: &Dict| [b"FontFile" as &[u8], b"FontFile2", b"FontFile3"].iter().any(|k| d.get(k).is_some());
+        spec.program = descriptor.as_dict().is_some_and(embedded).then(|| Arc::from([]));
+        let mut lost = SPACING;
+        encoding(self.doc, at(dict, b"Encoding"), &mut spec, &mut lost);
+        self.budget.work(lost)?;
+        Ok((font, gr_font::alphabet(&spec)))
     }
 
     /// Abre a la vez las fuentes que `contents` van a pedir. Una a una, cada `Tf` esperaría a que se infle la suya.

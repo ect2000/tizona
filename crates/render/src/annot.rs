@@ -1,5 +1,7 @@
-//! Anotaciones: se pintan después del contenido, con su flujo /AP (§12.5.5).
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
+//! Anotaciones: se pintan después del contenido, con su flujo /AP (§12.5.5) o, si no lo traen, con uno propio (invent.rs).
 use super::Interp;
+use super::invent::Desk;
 use crate::state::GState;
 use gr_base::{Budget, Matrix, Rect, Result};
 use gr_doc::{Dict, Obj, Page};
@@ -20,9 +22,10 @@ impl Interp<'_> {
         let Ok(annots) = self.doc.at(&page.dict, b"Annots") else { return Ok(()) };
         let Some(list) = annots.as_array() else { return Ok(()) };
         self.reset_for_annots();
+        let mut desk = Desk::default();
         for item in list.iter().take(MAX_ANNOTS) {
             // Una imagen imposible da el mismo error sin haber gastado: se lleva solo su anotación, y se paga el intento.
-            if self.annotation(item, page, res) == Err(Budget::SPENT) {
+            if self.annotation(item, page, res, &mut desk) == Err(Budget::SPENT) {
                 self.budget.work(ATTEMPT)?;
             }
         }
@@ -39,7 +42,7 @@ impl Interp<'_> {
         self.layers_reset_marked();
     }
 
-    fn annotation(&mut self, item: &Obj, page: &Page, res: &Dict) -> Result<()> {
+    fn annotation(&mut self, item: &Obj, page: &Page, res: &Dict, desk: &mut Desk) -> Result<()> {
         let obj = self.doc.resolve(item)?;
         let Some(dict) = obj.as_dict() else { return Ok(()) };
         if matches!(dict.name(b"Subtype"), Some(b"Popup" | b"Link")) {
@@ -52,11 +55,17 @@ impl Interp<'_> {
         if !self.listed_visible(dict)? {
             return Ok(());
         }
-        let Some(rect) = self.rect_of(dict)? else { return Ok(()) };
+        let rect = self.rect_of(dict)?;
+        let outdated = dict.name(b"Subtype") == Some(b"Widget") && self.outdated(dict, desk)?;
+        if outdated || self.doc.at(dict, b"AP")?.as_dict().is_none_or(|ap| ap.get(b"N").is_none()) {
+            let turn = rect.filter(|_| flags & NO_ROTATE != 0).map(|r| (r, page.rotate));
+            return self.invent(dict, turn, desk);
+        }
+        let Some(rect) = rect else { return Ok(()) };
         let Some(stream) = self.appearance(dict)? else { return Ok(()) };
         let Some(aa) = self.fit_appearance(&stream.dict, rect)? else { return Ok(()) };
         let norotate = if flags & NO_ROTATE != 0 { norotate_matrix(rect, page.rotate) } else { Matrix::IDENTITY };
-        self.gs = GState::new(norotate.then(&aa).then(&self.base));
+        self.gs = GState::new(aa.then(&norotate).then(&self.base));
         self.form(&stream, res)
     }
 
@@ -79,7 +88,7 @@ impl Interp<'_> {
         Ok(self.doc.at(states, &name)?.as_stream().cloned())
     }
 
-    fn rect_of(&self, dict: &Dict) -> Result<Option<Rect>> {
+    pub(super) fn rect_of(&self, dict: &Dict) -> Result<Option<Rect>> {
         Ok(numbers(self.doc, dict, b"Rect")?.and_then(|v| {
             let r = Rect { x0: v[0].min(v[2]), y0: v[1].min(v[3]), x1: v[0].max(v[2]), y1: v[1].max(v[3]) };
             (!r.is_empty() && [r.x0, r.y0, r.x1, r.y1].iter().all(|n| n.is_finite())).then_some(r)
@@ -136,7 +145,7 @@ fn numbers_n<const N: usize>(doc: &gr_doc::Doc, dict: &Dict, key: &[u8]) -> Resu
 }
 
 /// Compensa /Rotate de la página alrededor de la esquina superior izquierda de /Rect.
-fn norotate_matrix(rect: Rect, rotate: u16) -> Matrix {
+pub(super) fn norotate_matrix(rect: Rect, rotate: u16) -> Matrix {
     let r = match rotate {
         90 => Matrix::new(0.0, 1.0, -1.0, 0.0, 0.0, 0.0),
         180 => Matrix::new(-1.0, 0.0, 0.0, -1.0, 0.0, 0.0),
@@ -148,11 +157,11 @@ fn norotate_matrix(rect: Rect, rotate: u16) -> Matrix {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::{Options, render};
     use gr_doc::Doc;
 
-    fn pdf(catalog_extra: &str, page: &str, content: &str, extra: &[&str]) -> Doc {
+    pub(crate) fn pdf(catalog_extra: &str, page: &str, content: &str, extra: &[&str]) -> Doc {
         let mut objs = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -173,22 +182,22 @@ mod tests {
         Doc::from_bytes(out.into_bytes()).unwrap()
     }
 
-    fn form(dict: &str, content: &str) -> String {
+    pub(crate) fn form(dict: &str, content: &str) -> String {
         format!("<< /Type /XObject /Subtype /Form {dict} /Length {} >>\nstream\n{content}\nendstream", content.len())
     }
 
-    fn draw(page: &str, content: &str, extra: &[&str]) -> Vec<u8> {
+    pub(crate) fn draw(page: &str, content: &str, extra: &[&str]) -> Vec<u8> {
         let doc = pdf("", page, content, extra);
         let page = doc.page(0).unwrap();
         let (w, h) = crate::page_size(&page);
         render(&doc, &page, w as usize, h as usize, &Options { k: Some(1) }).unwrap()
     }
 
-    fn pixel(px: &[u8], w: usize, x: usize, y: usize) -> [u8; 3] {
+    pub(crate) fn pixel(px: &[u8], w: usize, x: usize, y: usize) -> [u8; 3] {
         px[(y * w + x) * 3..][..3].try_into().unwrap()
     }
 
-    fn count(px: &[u8], color: [u8; 3]) -> usize {
+    pub(crate) fn count(px: &[u8], color: [u8; 3]) -> usize {
         px.chunks(3).filter(|p| *p == color).count()
     }
 
@@ -246,10 +255,12 @@ mod tests {
         let extra = [
             "<< /Type /Annot /Subtype /Popup /Rect [0 0 100 100] /AP << /N 8 0 R >> >>",
             "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /AP << /N 8 0 R >> >>",
-            "<< /Type /Annot /Subtype /Square /Rect [0 0 100 100] /C [1 0 0] >>",
+            "<< /Type /Annot /Subtype /Stamp /Rect [0 0 100 100] /C [1 0 0] >>",
             &form("/BBox [0 0 100 100]", "1 0 0 rg 0 0 100 100 re f"),
+            // Con estados, pero no el suyo.
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Rect [0 0 100 100] /AS /No /AP << /N << /Yes 8 0 R >> >> /MK << /BG [1 0 0] >> >>",
         ];
-        let px = draw("/MediaBox [0 0 100 100] /Annots [5 0 R 6 0 R 7 0 R]", "", &extra);
+        let px = draw("/MediaBox [0 0 100 100] /Annots [5 0 R 6 0 R 7 0 R 9 0 R]", "", &extra);
         assert_eq!(count(&px, RED), 0);
         assert_eq!(count(&px, WHITE), 100 * 100);
     }
@@ -293,6 +304,17 @@ mod tests {
         let px = render(&doc, &page, 50, 100, &Options { k: Some(1) }).unwrap();
         // Con NoRotate el rectángulo sigue midiendo 20×10 en pantalla, anclado arriba-izquierda del Rect.
         assert_eq!(count(&px, GREEN), 20 * 10);
+        // La caja de la apariencia no tiene por qué estar donde el Rect: gira alrededor de la esquina de este.
+        for (rotate, w, h, x, y) in [(90, 50, 100, 40, 20), (180, 100, 50, 80, 40), (270, 50, 100, 10, 80)] {
+            let extra = [
+                "<< /Type /Annot /Subtype /Square /Rect [20 30 30 40] /F 16 /AP << /N 6 0 R >> >>",
+                &form("/BBox [0 0 5 5]", "0 1 0 rg 0 0 5 5 re f"),
+            ];
+            let doc = pdf("", &format!("/MediaBox [0 0 100 50] /Rotate {rotate} /Annots [5 0 R]"), "", &extra);
+            let px = render(&doc, &doc.page(0).unwrap(), w, h, &Options { k: Some(1) }).unwrap();
+            let green: Vec<_> = (0..w * h).filter(|i| px[i * 3..][..3] == GREEN).map(|i| (i % w, i / w)).collect();
+            assert_eq!((green.len(), green[0]), (100, (x, y)), "{rotate}");
+        }
     }
 
     /// Una imagen imposible en una anotación se lleva esa anotación; en el contenido, la página, aunque se lea tarde.

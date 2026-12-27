@@ -6,6 +6,6 @@
   "repo": "https://github.com/ect2000/tizona",
   "comando": "estandar",
   "parientes": [
-    {"de": "graimitopdf", "tipo": "deriva", "que": "casi todo el motor, el de la versión 0.1.4", "prueba": "https://github.com/ect2000/tizona/blob/v0.1.1/NOTICE.md"}
+    {"de": "graimitopdf", "tipo": "deriva", "que": "casi todo el motor, el de la versión 0.1.4", "prueba": "https://github.com/ect2000/tizona/blob/v0.1.2/NOTICE.md"}
   ]
 }

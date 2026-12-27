@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Color, sombreados e imágenes: páginas de 100 × 100 puntos a 100 píxeles.
 use gr_doc::Doc;
 use gr_render::{Options, render};
@@ -324,6 +325,11 @@ fn inline_images() {
     assert_eq!(inline("/Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray", &[10, 90, 160, 250]), grays);
     assert_eq!(inline("/W 2 /H 2 /BPC 1 /CS /P", &[0x40, 0x80]), [[20; 3], [200; 3], [200; 3], [20; 3]]);
     assert_eq!(inline("/W 2 /H 2 /IM true /D [1 0]", &[0x40, 0x80]), [WHITE, [0; 3], [0; 3], WHITE]);
+    // Con las dos claves manda la abreviada, vaya antes o después (ISO 32000-2, 8.9.7).
+    let wrong = "/Width 1 /Height 7 /BitsPerComponent 4 /ColorSpace /DeviceRGB /Filter /A85 /Decode [1 0]";
+    let right = format!("{short} /G /F /AHx /D [0 1]");
+    assert_eq!(inline(&format!("{right} {wrong}"), b"0A5AA0FA>"), grays);
+    assert_eq!(inline(&format!("{wrong} {right}"), b"0A5AA0FA>"), grays);
 }
 
 /// Una imagen grande con Flate se lee en flujo; tiene que dar lo mismo que sin comprimir, con cualquier predictor.

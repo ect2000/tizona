@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 use super::*;
 
 fn document(resources: &str, content: &str, extra: &[&str]) -> Doc {
@@ -176,6 +177,17 @@ fn type3_stencil_resources_and_cycle() {
         assert_eq!(tape.orders[1].paint.solid(), Some([1., 0., 0., 1.]));
         assert_eq!(tape.orders[1].ctm.e, 15.);
     }
+}
+
+/// Con `d1` el glifo no elige colores, pero hereda los dos: rellena con uno y traza con el otro (9.6.4).
+#[test]
+fn type3_stencil_strokes_with_the_stroke_color() {
+    let font = "<< /Subtype /Type3 /FontMatrix [.01 0 0 .01 0 0] /Encoding << /Differences [65 /a] >> /CharProcs << /a 6 0 R >> >>";
+    let glyph = stream("", "100 0 0 0 100 100 d1 0 1 0 rg 0 1 0 RG 9 w 0 0 100 100 re B");
+    let text = "0 0 1 rg 1 0 0 RG BT /F 10 Tf 5 10 Td (A) Tj ET";
+    let tape = interpret(&document("/Font << /F 5 0 R >>", text, &[font, &glyph]));
+    let colors: Vec<_> = tape.orders.iter().map(|o| o.paint.solid()).collect();
+    assert_eq!(colors, [Some([0., 0., 1., 1.]), Some([1., 0., 0., 1.])]);
 }
 
 #[test]

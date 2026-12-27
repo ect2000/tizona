@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Intérprete de flujos de contenido: lee operadores, mantiene el estado gráfico y escribe la cinta.
 use crate::specks::{self, Kind, SPECK};
 use crate::state::{Cap, GState, Join, MAX_DASH, blend_mode};
@@ -12,6 +13,8 @@ use std::sync::Arc;
 mod annot;
 #[path = "epochs.rs"]
 mod epochs;
+#[path = "invent.rs"]
+mod invent;
 #[path = "layers.rs"]
 mod layers;
 #[path = "marks.rs"]

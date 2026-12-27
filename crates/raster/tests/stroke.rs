@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Trazos contra la definición: un punto está pintado si, en espacio de usuario, cae en el rectángulo de algún segmento, en
 //! una unión o en un remate. 16 × 16 puntos por píxel.
 use gr_base::{Coverage, FillRule, IRect, Matrix, Path, Point};
@@ -135,6 +136,13 @@ impl Line {
         out.extend(cur.filter(|c| c.p.len() > 1));
         if self.closed && out.len() == 1 && out[0].p.len() == pts.len() {
             return vec![self.clone()];
+        }
+        // Cerrado, y pintado a los dos lados del principio: un solo trozo, con su unión.
+        if self.closed && out.len() > 1 && out[0].p[0] == pts[0] && out[out.len() - 1].p.last() == Some(&pts[0]) {
+            let mut last = out.pop().unwrap();
+            last.p.extend_from_slice(&out[0].p[1..]);
+            last.soft.extend_from_slice(&out[0].soft[1..]);
+            out[0] = last;
         }
         out
     }
@@ -486,6 +494,38 @@ fn round_dashes_have_a_ceiling() {
     let s = |cap| StrokeStyle { width: 6.0, cap, dash: [0.5, 0.5].into(), ..Default::default() };
     assert!(stroke(&p, &s(Cap::Butt), &Matrix::IDENTITY, AREA).is_ok());
     assert!(stroke(&p, &s(Cap::Round), &Matrix::IDENTITY, AREA).is_err());
+}
+
+/// ISO 32000-2, 8.4.3.4 y 8.4.3.6: el remate va antes que la esquina. El guion que acaba en ella no la pinta y el que
+/// empieza sí, también donde se cierra el subtrazado; y si está pintado a los dos lados del cierre, es un solo guion.
+#[test]
+fn dashes_end_before_the_bend() {
+    let corner = |k: f64| {
+        let mut p = line(pt(4.0, 4.0), pt(4.0 + k, 4.0));
+        p.line_to(pt(4.0 + k, 24.0));
+        p
+    };
+    let area = |p: &Path, dash: [f64; 2], join: Join| {
+        let s = StrokeStyle { width: 2.0, dash: dash.into(), join, ..Default::default() };
+        total(&stroke(p, &s, &Matrix::IDENTITY, AREA).unwrap())
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "{a} {b}");
+    // La longitud puede quedarse corta o pasarse por un redondeo.
+    for k in [20.0, 19.999997, 20.000003] {
+        near(area(&corner(k), [10.0, 10.0], Join::Miter), 41.0);
+        near(area(&corner(k), [10.0, 10.0], Join::Bevel), 40.5);
+        near(area(&corner(k), [10.0, 10.0], Join::Round), 40.0 + std::f64::consts::FRAC_PI_4);
+        near(area(&corner(k), [20.0, 5.0], Join::Miter), 70.0);
+    }
+    // El principio queda en la esquina donde acaba un hueco, en medio de un hueco, en medio de un guion y donde acaba uno, que
+    // no se une con el que sale: los dos se pisan en 1 px².
+    for (h, painted, corners) in [(10.0, 30.0, 2.0), (8.0, 30.0, 1.0), (12.0, 34.0, 1.0), (15.0, 40.0, 0.0)] {
+        let mut p = line(pt(4.0, 4.0), pt(24.0, 4.0));
+        p.line_to(pt(24.0, 4.0 + h));
+        p.line_to(pt(4.0, 4.0 + h));
+        p.close();
+        near(area(&p, [10.0, 10.0], Join::Miter), 2.0 * painted + corners);
+    }
 }
 
 /// Las zonas lejanas de una curva con guiones van en un tramo, y los de cerca siguen cayendo donde caían.
