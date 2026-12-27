@@ -29,6 +29,9 @@ Cada fichero cambiado lo dice en su primera línea. Lo que se ha hecho:
   ZapfDingbats con su propia codificación aunque el PDF les ponga una latina.
 - `crates/raster/src/stroke.rs`, `crates/render/src/image.rs`, `crates/render/src/text/type3.rs`: guiones, claves abreviadas de las
   imágenes en línea y color de los glifos `d1`, según los casos de pdf-differences de la PDF Association.
+- De GraimitoPDF 0.1.5 (commit `c6a509d`; añadido en la 0.1.3), en `crates/render/src/samples.rs`, `crates/render/src/shading.rs`, `crates/render/src/lib.rs` y
+  `crates/paint/src/shade.rs`, con sus pruebas: la raya rellena repetida no pierde tinta, y el centro del píxel en los sombreados de función
+  se mide desde el borde de la página antes de redondear la escala.
 - Nombre del programa (`tizona`) y de sus variables de entorno (`TIZONA_*`).
 
 De goPDF, Fiuu-Boom, PelicanoPDF, H1st0ry PDF y centollo-pdf se leyó el código para comparar; no se ha copiado código suyo.

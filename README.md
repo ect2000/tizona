@@ -17,7 +17,7 @@ Hace falta Rust 1.100 o posterior. La contraseña de un PDF que la pida va en la
 
 Medido el 27-12-2026 en un i9-13900K con Linux (WSL2), 8 hilos y los tres binarios en `--release`. Las notas son una réplica de la fórmula de
 la arena con sus tiempos de referencia, que son de un M1 Pro: sirven para comparar entre columnas, no como nota oficial. Son de la 0.1.0;
-la 0.1.2 tarda lo mismo, salvo en mapas con muchas rayas finas (un 12 % menos en el medido) y al abrir (entre un 1 y un 3 % más).
+la 0.1.3 tarda lo mismo, salvo en mapas con muchas rayas finas (un 12 % menos en el medido) y al abrir (entre un 1 y un 3 % más).
 
 | | GraimitoPDF 0.1.3 | GraimitoPDF 0.1.4 | Tizona |
 |---|---:|---:|---:|
@@ -50,7 +50,7 @@ Windows. El código para NEON es el de GraimitoPDF.
 ## Pruebas
 
 ```sh
-cargo test --workspace                                    # 443
+cargo test --workspace                                    # 447
 TIZONA_PY=python TIZONA_JBIG2=pdf-arena/jbig2 \
   cargo test -p gr-codecs -- --ignored                    # otras 23: Python con Pillow y la carpeta jbig2 de la arena
 ```
