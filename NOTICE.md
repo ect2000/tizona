@@ -19,9 +19,11 @@ Cada fichero cambiado lo dice en su primera línea. Lo que se ha hecho:
 - `crates/paint/src/image.rs`: filas de imagen repartidas en tareas más pequeñas.
 - `crates/filters/src/deflate`: el inflado en paralelo empieza con trozos pequeños y compensa desde 128 KB.
 - `crates/render/src/marks.rs`: clasificación del texto con SSE2 en x86-64 y cifras leídas de ocho en ocho donde no hay NEON.
+- `crates/comp/src/track.rs`, `crates/render/src/tape.rs` (0.1.1): una raya más fina que el píxel repasada varias veces se oscurece en cada
+  pasada, como en los demás visores; antes se repasaba por muestras y quedaba como pintada una sola vez, casi invisible.
 - Nombre del programa (`tizona`) y de sus variables de entorno (`TIZONA_*`).
 
-De Fiuu-Boom, PelicanoPDF, H1st0ry PDF y centollo-pdf se leyó el código para comparar; no se ha copiado código suyo.
+De goPDF, Fiuu-Boom, PelicanoPDF, H1st0ry PDF y centollo-pdf se leyó el código para comparar; no se ha copiado código suyo.
 
 ## Procedencia que declara GraimitoPDF
 

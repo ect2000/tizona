@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 use super::{BLOCK, Blend, Layer, Mode, Pixel, coverage, track};
 use gr_base::{Coverage, IRect, Paint, Result, Rgba};
 
@@ -162,7 +163,7 @@ pub fn paint(
     blend: &Blend<'_>,
 ) -> Result<()> {
     // La etiqueta vale para una sola figura, se llegue a pintar o no.
-    let label = layer.label.take();
+    let (label, thin) = (layer.label.take(), std::mem::take(&mut layer.thin));
     let mut area = layer.area.intersect(figure.area);
     if let Some(c) = clip {
         area = area.intersect(c.area);
@@ -186,7 +187,7 @@ pub fn paint(
     // Sin etiqueta no se sabe qué figura es: sus píxeles se dan por perdidos para el repaso.
     let watch = layer.tracker.clone().filter(|_| label.is_some());
     let mut watch = watch.as_ref().map(track::lock);
-    let top = watch.as_mut().zip(label).map_or(1., |(t, l)| t.begin(l, figure));
+    let top = watch.as_mut().zip(label).map_or(1., |(t, l)| t.begin(l, thin, figure));
     let unknown = label.is_none() && !layer.dabs.is_empty();
     coverage::runs(area, figure, clip, false, |x, y, n, p, q| {
         // Un tramo entero y sin recorte a medias no tiene bordes que apuntar.

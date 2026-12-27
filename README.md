@@ -3,8 +3,8 @@
 Lector de PDF en Rust, sin MuPDF, PDFium ni ninguna otra dependencia: solo la biblioteca estándar. Dibuja páginas a PPM con el
 protocolo de [PDF Arena](https://pdf-arena.com/).
 
-**Deriva de [GraimitoPDF](https://github.com/frank-graimito/GraimitoPDF) 0.1.4**; su versión anterior, la 0.1.3, ganó la ronda del
-27-12-2026. Lo que cambia y de dónde sale cada cosa está en [NOTICE.md](NOTICE.md).
+**Deriva de [GraimitoPDF](https://github.com/frank-graimito/GraimitoPDF) 0.1.4**; su versión anterior, la 0.1.3, encabezaba la clasificación
+al empezar Tizona (27-12-2026). Lo que cambia y de dónde sale cada cosa está en [NOTICE.md](NOTICE.md).
 
 ```sh
 cargo build --release
@@ -16,7 +16,8 @@ Hace falta Rust 1.100 o posterior.
 ## Qué mejora
 
 Medido el 27-12-2026 en un i9-13900K con Linux (WSL2), 8 hilos y los tres binarios en `--release`. Las notas son una réplica de la fórmula de
-la arena con sus tiempos de referencia, que son de un M1 Pro: sirven para comparar entre columnas, no como nota oficial.
+la arena con sus tiempos de referencia, que son de un M1 Pro: sirven para comparar entre columnas, no como nota oficial. Son de la 0.1.0;
+la 0.1.1 tarda lo mismo, salvo en mapas con muchas rayas finas (un 12 % menos en el medido).
 
 | | GraimitoPDF 0.1.3 | GraimitoPDF 0.1.4 | Tizona |
 |---|---:|---:|---:|
@@ -43,7 +44,7 @@ El dibujo es el mismo con cualquier número de hilos.
 ## Pruebas
 
 ```sh
-cargo test --workspace                                    # 424
+cargo test --workspace                                    # 425
 TIZONA_PY=python TIZONA_JBIG2=pdf-arena/jbig2 \
   cargo test -p gr-codecs -- --ignored                    # otras 23: Python con Pillow y la carpeta jbig2 de la arena
 ```

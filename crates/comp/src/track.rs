@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Píxeles en conflicto: aquellos donde coinciden bordes de varias figuras, o de una figura y de su recorte.
 //! Con un solo borde, el área exacta ya es la respuesta. Con dos bordes que solo se cruzan, el producto de
 //! coberturas acierta de media. Falla cuando los bordes son el mismo: dos figuras que se reparten el píxel
@@ -144,6 +145,8 @@ pub(super) struct Tracker {
     me: u32,
     found: Conflicts,
     bytes: usize,
+    /// La figura en curso es un trazo más fino que el píxel (ver [`Layer::hairline`]).
+    thin: bool,
     /// Se agotó la memoria: ya no se apunta nada.
     off: bool,
 }
@@ -167,7 +170,8 @@ impl Tracker {
 
     /// Empieza una figura, con su número y si es una tinta (ver [`Layer::label`]). Devuelve su cobertura de
     /// meseta: 1, o menos si es una tinta rebajada y toda ella queda por debajo; su interior no es un borde.
-    pub(super) fn begin(&mut self, (label, tint): (u32, bool), figure: &Coverage) -> f32 {
+    pub(super) fn begin(&mut self, (label, tint): (u32, bool), thin: bool, figure: &Coverage) -> f32 {
+        self.thin = thin;
         let size = 4 * figure.rows.len() + 12 * figure.spans.len() + 4 * figure.values.len();
         let serial = self.found.figures.len() as u32 + 1;
         if !self.spend(size) || serial >= MARK {
@@ -239,7 +243,7 @@ impl Tracker {
         let start = (y - a.y0) as usize * a.width() + (x - a.x0) as usize;
         let partial = |v: f32| v > EDGE && v < 1. - EDGE;
         let (p, q, inv) = (p.map(|v| &v[..n]), q.map(|v| &v[..n]), 1. / top);
-        let (both, me) = (p.is_some() && q.is_some(), self.me);
+        let (both, me, thin) = (p.is_some() && q.is_some(), self.me, self.thin);
         let mut to = 0;
         while to < n {
             // Palabra a palabra.
@@ -288,7 +292,10 @@ impl Tracker {
                 // tapando a la otra (dos rellenos bajo un mismo recorte): el producto deja asomar la de abajo.
                 if s.owner & !MARK != me {
                     let whole = sum > UNIT / 2 && (sum + TIE) % UNIT <= 2 * TIE;
-                    hit |= whole || (last + own).abs_diff(UNIT) <= TIE || last.abs_diff(own) <= TIE;
+                    hit |= whole || (last + own).abs_diff(UNIT) <= TIE;
+                    // Una raya repasada no es un conflicto (ver `Layer::hairline`), salvo que un recorte la parta: cada
+                    // mitad es de una celda, y el producto con el recorte las borra.
+                    hit |= (!thin || partial(c)) && last.abs_diff(own) <= TIE;
                 }
                 if hit {
                     found.events += 1;
@@ -336,7 +343,18 @@ impl Layer {
         let mut found = Conflicts::default();
         found.kept = KEPT.take();
         let owners = gr_base::try_vec(super::n_bits(self.area), 0)?;
-        let tracker = Tracker { area: self.area, grid, edged, owners, shared: 0, me: 0, found, bytes: 0, off: false };
+        let tracker = Tracker {
+            area: self.area,
+            grid,
+            edged,
+            owners,
+            shared: 0,
+            me: 0,
+            found,
+            bytes: 0,
+            thin: false,
+            off: false,
+        };
         self.tracker = Some(Arc::new(Mutex::new(tracker)));
         Ok(())
     }
@@ -347,6 +365,12 @@ impl Layer {
     /// pinte sin número deja sus píxeles fuera del repaso.
     pub fn label(&mut self, figure: usize, tint: bool) {
         self.label = Some((figure as u32, tint));
+    }
+
+    /// La figura que lleva el número recién dado es un trazo más fino que el píxel. Repasado por encima (las tablas
+    /// repiten sus rayas) se oscurece en cada pasada, como en cualquier visor: pintado una sola vez, apenas se ve.
+    pub fn hairline(&mut self) {
+        self.thin = true;
     }
 
     /// Lo apuntado desde `track`, y deja de apuntar. `None` si no se apuntaba o si eran tantas figuras a
@@ -453,6 +477,36 @@ mod tests {
 
     fn marks(figures: &[(Coverage, Option<Coverage>)]) -> Vec<i32> {
         xs(&mut tracked(figures))
+    }
+
+    /// Una raya repasada no se repasa por muestras: se oscurece. Dos que se reparten el píxel, sí.
+    #[test]
+    fn repeated_hairlines_are_not_marked() {
+        let marks = |thin: bool, lines: [[f32; 3]; 2]| {
+            let mut layer = Layer::new(row(&lines[0]).area).unwrap();
+            layer.track(false).unwrap();
+            for (i, line) in lines.iter().enumerate() {
+                layer.label(i, false);
+                if thin {
+                    layer.hairline();
+                }
+                paint(&mut layer, &row(line), None, &Solid([0., 0., 0., 1.]), &Blend::default()).unwrap();
+            }
+            layer.conflicts().unwrap().marks.len()
+        };
+        let (same, split) = ([[0.3; 3]; 2], [[0.3; 3], [0.7; 3]]);
+        assert_eq!([marks(true, same), marks(false, same)], [0, 3]);
+        assert_eq!([marks(true, split), marks(false, split)], [3, 3]);
+        // Partida por el recorte de cada celda, también.
+        let mut layer = Layer::new(row(&[0.0; 3]).area).unwrap();
+        layer.track(false).unwrap();
+        for i in 0..2 {
+            layer.label(i, false);
+            layer.hairline();
+            let (line, half) = (row(&[0.24; 3]), row(&[0.12; 3]));
+            paint(&mut layer, &line, Some(&half), &Solid([0., 0., 0., 1.]), &Blend::default()).unwrap();
+        }
+        assert_eq!(layer.conflicts().unwrap().marks.len(), 3);
     }
 
     #[test]

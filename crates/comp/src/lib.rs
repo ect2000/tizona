@@ -1,3 +1,4 @@
+// Modificado en Tizona (2026) a partir de GraimitoPDF 0.1.4: ver NOTICE.md.
 //! Composición por bandas. Las coordenadas de capas, coberturas y máscaras
 //! pertenecen a la misma rejilla de subpíxeles. La página comienza transparente.
 //!
@@ -150,6 +151,8 @@ pub struct Layer {
     knockout: bool,
     tracker: Option<track::Shared>,
     label: Option<(u32, bool)>,
+    /// La figura de `label` es un trazo más fino que el píxel.
+    thin: bool,
     /// Mientras se apunta, un bit por píxel: los que ha pintado `dab` o un `paint` sin etiqueta. De esa
     /// pintura no se sabe a qué figura pertenece.
     dabs: Vec<u64>,
@@ -177,6 +180,7 @@ impl Default for Layer {
             knockout: false,
             tracker: None,
             label: None,
+            thin: false,
             dabs: Vec::new(),
             before: Vec::new(),
             due: false,

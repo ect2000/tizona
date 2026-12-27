@@ -1270,6 +1270,12 @@ impl Tape {
             let blend = gr_comp::Blend { mode: b.mode, alpha: b.alpha, shape_alpha: b.shape_alpha, soft_mask };
             let layer = &mut layers[top];
             layer.label(i, matches!(how, How::Dashed(_)));
+            if let Shape::Stroke(style) = &order.shape
+                && style.width > 0.0
+                && style.width * order.ctm.det().abs().sqrt() < 1.0
+            {
+                layer.hairline();
+            }
             if *back == Matrix::IDENTITY || order.paint.solid().is_some() {
                 let source = Known(&*order.paint, &pre.opaque[i]);
                 gr_comp::paint(layer, cov, clip.as_deref(), &source, &blend)?;
